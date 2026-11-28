@@ -1,5 +1,5 @@
 const VideoSection = require("../models/VideoSectionSchema");
-const cloudinary = require("../Config/Cloudinary");
+const { FOLDERS, uploadFile, deleteFileByUrl } = require("../Utils/imageStorage");
 
 // =========================================================
 // CREATE VIDEO SECTION - ADMIN
@@ -26,28 +26,14 @@ const createVideoSection = async (req, res) => {
     }
 
     let finalVideoUrl = videoUrl?.trim() || "";
+    let uploadedVideoUrl = null;
 
     // Upload video file if provided
     if (req.file) {
-      const uploadResult = await new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream(
-          {
-            resource_type: "video",
-            folder: "ostik/videos",
-          },
-          (error, result) => {
-            if (error) {
-              reject(error);
-            } else {
-              resolve(result);
-            }
-          }
-        );
-
-        stream.end(req.file.buffer);
-      });
-
-      finalVideoUrl = uploadResult.secure_url;
+      // Upload video to ImageKit (same upload API as images)
+      const uploaded = await uploadFile(req.file, FOLDERS.videos);
+      uploadedVideoUrl = uploaded.url;
+      finalVideoUrl = uploaded.url;
     }
 
     if (!finalVideoUrl) {
@@ -57,7 +43,9 @@ const createVideoSection = async (req, res) => {
       });
     }
 
-    const videoSection = await VideoSection.create({
+    let videoSection;
+    try {
+    videoSection = await VideoSection.create({
       title,
       description,
       videoUrl: finalVideoUrl,
@@ -68,6 +56,10 @@ const createVideoSection = async (req, res) => {
         isActive === true ||
         isActive === undefined,
     });
+    } catch (createError) {
+      if (uploadedVideoUrl) await deleteFileByUrl(uploadedVideoUrl);
+      throw createError;
+    }
 
     return res.status(201).json({
       success: true,
@@ -174,29 +166,16 @@ const updateVideoSection = async (req, res) => {
     }
 
     // Keep existing video by default
+    const previousVideoUrl = videoSection.videoUrl;
     let finalVideoUrl = videoSection.videoUrl;
+    let uploadedVideoUrl = null;
 
     // New uploaded video
     if (req.file) {
-      const uploadResult = await new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream(
-          {
-            resource_type: "video",
-            folder: "ostik/videos",
-          },
-          (error, result) => {
-            if (error) {
-              reject(error);
-            } else {
-              resolve(result);
-            }
-          }
-        );
-
-        stream.end(req.file.buffer);
-      });
-
-      finalVideoUrl = uploadResult.secure_url;
+      // Upload video to ImageKit (same upload API as images)
+      const uploaded = await uploadFile(req.file, FOLDERS.videos);
+      uploadedVideoUrl = uploaded.url;
+      finalVideoUrl = uploaded.url;
     }
 
     // New URL
@@ -225,7 +204,17 @@ const updateVideoSection = async (req, res) => {
         isActive === true;
     }
 
-    await videoSection.save();
+    try {
+      await videoSection.save();
+    } catch (saveError) {
+      if (uploadedVideoUrl) await deleteFileByUrl(uploadedVideoUrl);
+      throw saveError;
+    }
+
+    // Remove a replaced ImageKit video (YouTube/legacy URLs are ignored).
+    if (previousVideoUrl && previousVideoUrl !== videoSection.videoUrl) {
+      await deleteFileByUrl(previousVideoUrl);
+    }
 
     return res.status(200).json({
       success: true,
@@ -260,6 +249,9 @@ const deleteVideoSection = async (req, res) => {
         message: "Video section not found",
       });
     }
+
+    // Best effort: remove an uploaded ImageKit video.
+    await deleteFileByUrl(videoSection.videoUrl);
 
     return res.status(200).json({
       success: true,

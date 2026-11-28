@@ -1,7 +1,7 @@
 const ReviewSchema = require("../models/ReviewSchema");
 const OrderSchema = require("../models/OrderSchema");
 const ProductSchema = require("../models/ProductSchema");
-const cloudinary= require("../Config/Cloudinary");
+const { FOLDERS, uploadImages, deleteFilesByUrl } = require("../Utils/imageStorage");
 const { promises } = require("nodemailer/lib/xoauth2");
 
 
@@ -82,52 +82,26 @@ const CreateReview = async (req, res) => {
             });
         }
 
-        //upload review image to cloudinary
-        let uploadedImage= [];
-
-        if(req.files || req.files.length > 0){
-            uploadedImage= await Promise.all(
-                req.files.map((file)=>{
-                    return new Promise(
-                        (resolve, reject)=>{
-                            const stream=
-                            cloudinary.uploader.upload_stream(
-                                {
-                                    folder: "ostik/reviews",
-                                    resource_type: "image"
-                                },
-                                (
-                                    error,
-                                    result
-                                )=>{
-                                    if(error){
-                                        reject(error)
-                                    }
-                                    else{
-                                        resolve(result.secure_url)
-                                    }
-                                }
-                            );
-                            stream.end(
-                                file.buffer
-                            )
-                        }
-                    )
-                })
-            )
-        }
+        // Upload review images to ImageKit (all-or-nothing)
+        const uploadedImage = await uploadImages(req.files, FOLDERS.reviews);
 
         // Create review
-        const review = await ReviewSchema.create({
-            product,
-            user: userId,
-            order,
-            rating,
-            images: uploadedImage,
-            comment: comment || "",
-            isVerifiedPurchase: true,
-            isApproved: true
-        });
+        let review;
+        try {
+            review = await ReviewSchema.create({
+                product,
+                user: userId,
+                order,
+                rating,
+                images: uploadedImage,
+                comment: comment || "",
+                isVerifiedPurchase: true,
+                isApproved: true
+            });
+        } catch (createError) {
+            await deleteFilesByUrl(uploadedImage);
+            throw createError;
+        }
 
         res.status(201).json({
             message: "Review created successfully",
@@ -275,6 +249,9 @@ const DeleteReview = async (req, res) => {
 
         await review.deleteOne();
 
+        // Best effort: remove the review's ImageKit images.
+        await deleteFilesByUrl(review.images);
+
         res.status(200).json({
             message: "Review deleted successfully"
         });
@@ -378,6 +355,9 @@ const AdminDeleteReview = async (req, res) => {
         }
 
         await review.deleteOne();
+
+        // Best effort: remove the review's ImageKit images.
+        await deleteFilesByUrl(review.images);
 
         res.status(200).json({
             message: "Review deleted successfully"

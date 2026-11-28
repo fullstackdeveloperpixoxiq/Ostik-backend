@@ -4,7 +4,8 @@
   "main": "Server.js",
   "scripts": {
     "test": "node --test --test-concurrency=1 tests/",
-    "start": "node Server.js"
+    "start": "node Server.js",
+    "migrate:images": "node Scripts/migrateCloudinaryToImageKit.js"
   },
   "author": "",
   "license": "ISC",
@@ -12,8 +13,8 @@
   "dependencies": {
     "@getbrevo/brevo": "^6.0.3",
     "@google/genai": "^3.4.0",
+    "@imagekit/nodejs": "^7.15.0",
     "bcryptjs": "^3.0.3",
-    "cloudinary": "^2.11.0",
     "compression": "^1.8.1",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",

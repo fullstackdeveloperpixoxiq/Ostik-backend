@@ -1,26 +1,25 @@
 const Banner = require("../models/BannerSchema");
-const cloudinary= require("../Config/Cloudinary")
+const {
+  FOLDERS,
+  uploadImage,
+  uploadImages,
+  deleteFileByUrl,
+  deleteFilesByUrl,
+} = require("../Utils/imageStorage");
 
-// Upload one in-memory file to Cloudinary and return its URL.
-const uploadBannerImage = (file) =>
-  new Promise((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(
-      { folder: "ostik/banners", resource_type: "image" },
-      (error, result) => (error ? reject(error) : resolve(result.secure_url))
-    );
-    stream.end(file.buffer);
-  });
+// Upload one in-memory file to ImageKit and return its URL.
+const uploadBannerImage = (file) => uploadImage(file, FOLDERS.banners);
 
 // Works with upload.fields() (req.files) and the old upload.single() (req.file).
 const getFile = (req, name) =>
   req.files?.[name]?.[0] || (name === "image" ? req.file : undefined);
 
-// Delete a banner image from Cloudinary, but only when no other banner
+// Delete a banner image from ImageKit, but only when no other banner
 // (desktop or mobile) still points at the same URL. Failures are logged and
-// never block the request; non-Cloudinary URLs are left alone.
+// never block the request; legacy Cloudinary URLs are left alone.
 const destroyBannerImageIfUnused = async (url, excludeId) => {
   try {
-    if (!url || !url.includes("res.cloudinary.com")) return;
+    if (!url) return;
 
     const stillUsed = await Banner.exists({
       _id: { $ne: excludeId },
@@ -28,15 +27,11 @@ const destroyBannerImageIfUnused = async (url, excludeId) => {
     });
     if (stillUsed) return;
 
-    const match = url.match(/\/upload\/(?:v\d+\/)?(.+?)(?:\.[^./]+)?$/);
-    if (!match) return;
-
-    await cloudinary.uploader.destroy(match[1], { resource_type: "image" });
+    await deleteFileByUrl(url);
   } catch (error) {
-    console.log("Failed to delete Cloudinary banner image:", error.message);
+    console.log("Failed to delete banner image:", error.message);
   }
 };
-
 
 // =====================================
 // CREATE BANNER - ADMIN
@@ -74,14 +69,16 @@ const CreateBanner = async (req, res) => {
       });
     }
 
-    // Upload image(s) to Cloudinary
-    const [imageUrl, mobileImageUrl] = await Promise.all([
-      uploadBannerImage(imageFile),
-      mobileFile ? uploadBannerImage(mobileFile) : Promise.resolve(""),
-    ]);
+    // Upload image(s) to ImageKit (all-or-nothing)
+    const [imageUrl, mobileImageUrl = ""] = await uploadImages(
+      mobileFile ? [imageFile, mobileFile] : [imageFile],
+      FOLDERS.banners
+    );
 
     // Create banner in MongoDB
-    const banner = await Banner.create({
+    let banner;
+    try {
+    banner = await Banner.create({
       title,
       subtitle,
       image: imageUrl,
@@ -93,6 +90,10 @@ const CreateBanner = async (req, res) => {
       category: category || null,
       displayOrder: displayOrder || 0,
     });
+    } catch (createError) {
+      await deleteFilesByUrl([imageUrl, mobileImageUrl]);
+      throw createError;
+    }
 
     return res.status(201).json({
       message: "Banner created successfully",
@@ -238,15 +239,24 @@ const UpdateBanner = async (req, res) => {
     const imageFile = getFile(req, "image");
     const mobileFile = getFile(req, "mobileImage");
 
-    const [newImage, newMobileImage] = await Promise.all([
-      imageFile ? uploadBannerImage(imageFile) : Promise.resolve(null),
-      mobileFile ? uploadBannerImage(mobileFile) : Promise.resolve(null),
-    ]);
+    const newImage = imageFile ? await uploadBannerImage(imageFile) : null;
+    let newMobileImage = null;
+    try {
+      newMobileImage = mobileFile ? await uploadBannerImage(mobileFile) : null;
+    } catch (uploadError) {
+      if (newImage) await deleteFileByUrl(newImage);
+      throw uploadError;
+    }
 
     if (newImage) banner.image = newImage;
     if (newMobileImage) banner.mobileImage = newMobileImage;
 
-    await banner.save();
+    try {
+      await banner.save();
+    } catch (saveError) {
+      await deleteFilesByUrl([newImage, newMobileImage]);
+      throw saveError;
+    }
 
     // Clean up images this banner no longer uses (after the save succeeds).
     const kept = [banner.image, banner.mobileImage];

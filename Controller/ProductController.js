@@ -1,7 +1,12 @@
 const ProductSchema = require("../models/ProductSchema");
 const Variant = require("../models/VariantSchema");
 const Order = require("../models/OrderSchema");
-const cloudinary = require("../Config/Cloudinary");
+const {
+  FOLDERS,
+  uploadImages,
+  deleteFilesByUrl,
+  deleteRemovedFiles,
+} = require("../Utils/imageStorage");
 const memoryCache = require("../Utils/memoryCache");
 const { findProductIdsByModel } = require("../Services/ChatbotDataService");
 
@@ -54,41 +59,14 @@ const CreateProduct = async (req, res) => {
     }
 
 
-    // Upload images to Cloudinary
-    const uploadedImages = await Promise.all(
-
-      req.files.map((file) => {
-
-        return new Promise((resolve, reject) => {
-
-          const stream = cloudinary.uploader.upload_stream(
-            {
-              folder: "ostik/products",
-              resource_type: "image",
-            },
-
-            (error, result) => {
-
-              if (error) {
-                reject(error);
-              } else {
-                resolve(result.secure_url);
-              }
-
-            }
-          );
-
-          stream.end(file.buffer);
-
-        });
-
-      })
-
-    );
+    // Upload images to ImageKit (all-or-nothing)
+    const uploadedImages = await uploadImages(req.files, FOLDERS.products);
 
 
     // Create product
-    const product = await ProductSchema.create({
+    let product;
+    try {
+    product = await ProductSchema.create({
 
       name,
       slug,
@@ -110,6 +88,11 @@ const CreateProduct = async (req, res) => {
       status:
         status || "pending",
     });
+    } catch (createError) {
+      // Don't leave orphaned files behind when the record can't be created.
+      await deleteFilesByUrl(uploadedImages);
+      throw createError;
+    }
 
 
     return res.status(201).json({
@@ -496,121 +479,41 @@ const UpdateProduct = async (req, res) => {
     }
 
     // =========================================
-    // DELETE REMOVED IMAGES FROM CLOUDINARY
+    // UPLOAD NEW IMAGES (before touching the record)
     // =========================================
 
-    if (existingImages !== null) {
-      const removedImages = product.images.filter(
-        (oldImage) =>
-          !existingImages.includes(oldImage)
-      );
-
-      if (removedImages.length > 0) {
-        await Promise.all(
-          removedImages.map(async (imageUrl) => {
-            try {
-              /*
-                Cloudinary URL example:
-
-                https://res.cloudinary.com/xxx/image/upload/v1234567890/ostik/products/image.jpg
-
-                We need:
-                ostik/products/image
-              */
-
-              const match = imageUrl.match(
-                /\/upload\/(?:v\d+\/)?(.+?)(?:\.[^./]+)?$/
-              );
-
-              if (!match) {
-                console.log(
-                  "Could not extract Cloudinary public ID:",
-                  imageUrl
-                );
-                return;
-              }
-
-              const publicId = match[1];
-
-              console.log(
-                "Deleting Cloudinary image:",
-                publicId
-              );
-
-              await cloudinary.uploader.destroy(
-                publicId,
-                {
-                  resource_type: "image",
-                }
-              );
-            } catch (error) {
-              console.log(
-                "Failed to delete Cloudinary image:",
-                error.message
-              );
-            }
-          })
-        );
-      }
-    }
-
-    // =========================================
-    // UPLOAD NEW IMAGES
-    // =========================================
-
-    let uploadedImages = [];
-
-    if (req.files && req.files.length > 0) {
-      uploadedImages = await Promise.all(
-        req.files.map((file) => {
-          return new Promise((resolve, reject) => {
-            const stream =
-              cloudinary.uploader.upload_stream(
-                {
-                  folder: "ostik/products",
-                  resource_type: "image",
-                },
-                (error, result) => {
-                  if (error) {
-                    reject(error);
-                  } else {
-                    resolve(result.secure_url);
-                  }
-                }
-              );
-
-            stream.end(file.buffer);
-          });
-        })
-      );
-    }
+    // Uploads are all-or-nothing: if one fails, nothing is changed and the
+    // files that did upload are removed again.
+    const uploadedImages = await uploadImages(req.files, FOLDERS.products);
 
     // =========================================
     // SAVE FINAL IMAGE ARRAY
     // =========================================
 
-    /*
-      IMPORTANT:
-
-      This is OUTSIDE the req.files condition.
-
-      So even when user only removes an old image
-      and does not upload a new one,
-      MongoDB will still be updated.
-    */
+    const previousImages = [...(product.images || [])];
 
     if (existingImages !== null) {
-      product.images = [
-        ...existingImages,
-        ...uploadedImages,
-      ];
+      // Only keep URLs that actually belong to this product.
+      const kept = existingImages.filter((url) => previousImages.includes(url));
+      product.images = [...kept, ...uploadedImages];
+    } else if (uploadedImages.length > 0) {
+      product.images = [...previousImages, ...uploadedImages];
     }
 
     // =========================================
     // SAVE PRODUCT
     // =========================================
 
-    await product.save();
+    try {
+      await product.save();
+    } catch (saveError) {
+      await deleteFilesByUrl(uploadedImages);
+      throw saveError;
+    }
+
+    // Remove images the admin deleted, only after the save succeeded.
+    // Legacy Cloudinary URLs are never deleted automatically.
+    await deleteRemovedFiles(previousImages, product.images);
 
     // =========================================
     // RESPONSE
@@ -656,6 +559,9 @@ const DeleteProduct = async (req, res) => {
 
 
     await product.deleteOne();
+
+    // Best effort: remove this product's ImageKit files (never fails the request).
+    await deleteFilesByUrl(product.images);
 
 
     return res.status(200).json({

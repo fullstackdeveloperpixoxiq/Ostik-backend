@@ -1,6 +1,11 @@
 const Variant = require("../models/VariantSchema");
 const Product = require("../models/ProductSchema");
-const cloudinary = require("../Config/Cloudinary");
+const {
+  FOLDERS,
+  uploadImages,
+  deleteFilesByUrl,
+  deleteRemovedFiles,
+} = require("../Utils/imageStorage");
 
 
 // =========================================================
@@ -62,52 +67,18 @@ const CreateVariant = async (req, res) => {
     // UPLOAD VARIANT IMAGES
     // =====================================================
 
-    let uploadedImages = [];
-
-    if (
-      req.files &&
-      req.files.length > 0
-    ) {
-      uploadedImages = await Promise.all(
-        req.files.map((file) => {
-          return new Promise(
-            (resolve, reject) => {
-              const stream =
-                cloudinary.uploader.upload_stream(
-                  {
-                    folder:
-                      "ostik/variants",
-                    resource_type:
-                      "image",
-                  },
-                  (
-                    error,
-                    result
-                  ) => {
-                    if (error) {
-                      reject(error);
-                    } else {
-                      resolve(
-                        result.secure_url
-                      );
-                    }
-                  }
-                );
-
-              stream.end(
-                file.buffer
-              );
-            }
-          );
-        })
-      );
-    }
+    const uploadedImages = await uploadImages(
+      req.files,
+      FOLDERS.variants
+    );
 
     // =====================================================
     // CREATE VARIANT
     // =====================================================
 
-    const variant =
+    let variant;
+    try {
+    variant =
       await Variant.create({
         product,
         name: name.trim(),
@@ -125,6 +96,10 @@ const CreateVariant = async (req, res) => {
             : isActive === "true" ||
               isActive === true,
       });
+    } catch (createError) {
+      await deleteFilesByUrl(uploadedImages);
+      throw createError;
+    }
 
     return res.status(201).json({
       message:
@@ -331,59 +306,43 @@ const UpdateVariant = async (req, res) => {
     // UPDATE IMAGES
     // =====================================================
 
-    let finalImages = [...remainingImages];
+    const previousImages = [...(variant.images || [])];
 
-    // Upload newly selected images
-    if (req.files && req.files.length > 0) {
-      const newImages = await Promise.all(
-        req.files.map((file) => {
-          return new Promise((resolve, reject) => {
-            const stream =
-              cloudinary.uploader.upload_stream(
-                {
-                  folder: "ostik/variants",
-                  resource_type: "image",
-                },
-                (error, result) => {
-                  if (error) {
-                    reject(error);
-                  } else {
-                    resolve(result.secure_url);
-                  }
-                }
-              );
+    // Only keep URLs that actually belong to this variant.
+    remainingImages = remainingImages.filter((url) =>
+      previousImages.includes(url)
+    );
 
-            stream.end(file.buffer);
-          });
-        })
-      );
-
-      // Keep remaining existing images
-      // and add newly uploaded images
-      finalImages = [
-        ...remainingImages,
-        ...newImages,
-      ];
-    }
-
-    // =====================================================
-    // MAXIMUM 5 IMAGES
-    // =====================================================
-
-    if (finalImages.length > 5) {
+    // Check the 5 image limit BEFORE uploading so nothing is orphaned.
+    const newFileCount = req.files ? req.files.length : 0;
+    if (remainingImages.length + newFileCount > 5) {
       return res.status(400).json({
         message: "Maximum 5 images are allowed",
       });
     }
 
-    // Save final image list
-    variant.images = finalImages;
+    // Upload newly selected images (all-or-nothing)
+    const newImages = await uploadImages(
+      req.files,
+      FOLDERS.variants
+    );
+
+    // Keep remaining existing images and add newly uploaded images
+    variant.images = [...remainingImages, ...newImages];
 
     // =====================================================
     // SAVE VARIANT
     // =====================================================
 
-    await variant.save();
+    try {
+      await variant.save();
+    } catch (saveError) {
+      await deleteFilesByUrl(newImages);
+      throw saveError;
+    }
+
+    // Remove images taken off the variant (only after the save succeeded).
+    await deleteRemovedFiles(previousImages, variant.images);
 
     return res.status(200).json({
       message: "Variant updated successfully",
@@ -425,6 +384,9 @@ const DeleteVariant = async (
     await Variant.findByIdAndDelete(
       id
     );
+
+    // Best effort: remove this variant's ImageKit files.
+    await deleteFilesByUrl(variant.images);
 
     return res.status(200).json({
       message:

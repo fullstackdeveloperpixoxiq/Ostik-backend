@@ -1,5 +1,5 @@
 const CategorySchema = require("../models/CategorySchema");
-const cloudinary= require("../Config/Cloudinary")
+const { FOLDERS, uploadImage, deleteFileByUrl } = require("../Utils/imageStorage")
 const memoryCache = require("../Utils/memoryCache")
 
 const CATEGORY_CACHE_KEY = "category:active"
@@ -41,39 +41,26 @@ const CreateCategory = async (req, res) => {
             });
         }
 
-        // Upload image to Cloudinary
-        const uploadResult = await new Promise((resolve, reject) => {
-
-            const stream = cloudinary.uploader.upload_stream(
-                {
-                    folder: "ostik/categories",
-                    resource_type: "image"
-                },
-                (error, result) => {
-
-                    if (error) {
-                        reject(error);
-                    } else {
-                        resolve(result);
-                    }
-
-                }
-            );
-
-            stream.end(req.file.buffer);
-        });
+        // Upload image to ImageKit
+        const imageUrl = await uploadImage(req.file, FOLDERS.categories);
 
         // Create category
-        const category = await CategorySchema.create({
+        let category;
+        try {
+            category = await CategorySchema.create({
 
-            name,
-            slug,
+                name,
+                slug,
 
-            parentCategory: parentCategory || null,
+                parentCategory: parentCategory || null,
 
-            image: uploadResult.secure_url
+                image: imageUrl
 
-        });
+            });
+        } catch (createError) {
+            await deleteFileByUrl(imageUrl);
+            throw createError;
+        }
 
         res.status(201).json({
             message: "Category created successfully",
@@ -221,34 +208,26 @@ const UpdateCategory = async (req, res) => {
 
 
         // Update image if new file is uploaded
+        const previousImage = category.image;
+        let newImage = null;
+
         if (req.file) {
-
-            const uploadResult = await new Promise((resolve, reject) => {
-
-                const stream = cloudinary.uploader.upload_stream(
-                    {
-                        folder: "ostik/categories",
-                        resource_type: "image"
-                    },
-                    (error, result) => {
-
-                        if (error) {
-                            reject(error);
-                        } else {
-                            resolve(result);
-                        }
-
-                    }
-                );
-
-                stream.end(req.file.buffer);
-            });
-
-            category.image = uploadResult.secure_url;
+            newImage = await uploadImage(req.file, FOLDERS.categories);
+            category.image = newImage;
         }
 
 
-        await category.save();
+        try {
+            await category.save();
+        } catch (saveError) {
+            if (newImage) await deleteFileByUrl(newImage);
+            throw saveError;
+        }
+
+        // Remove the replaced image only after the save succeeded.
+        if (newImage && previousImage && previousImage !== newImage) {
+            await deleteFileByUrl(previousImage);
+        }
 
         res.status(200).json({
             message: "Category updated successfully",
@@ -283,6 +262,9 @@ const DeleteCategory = async (req, res) => {
         }
 
         await category.deleteOne();
+
+        // Best effort: remove the category's ImageKit file.
+        await deleteFileByUrl(category.image);
 
         res.status(200).json({
             message: "Category deleted successfully"

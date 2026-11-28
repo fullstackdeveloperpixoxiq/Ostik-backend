@@ -4,7 +4,7 @@ const OtpSchema = require("../models/OtpSchema");
 const Jwt = require("jsonwebtoken");
 const sendEmail = require("../Utils/SendEmail");
 const mongoose = require("mongoose");
-const cloudinary = require("../Config/Cloudinary");
+const { FOLDERS, uploadImage, deleteFileByUrl } = require("../Utils/imageStorage");
 
 require("dotenv").config();
 
@@ -820,39 +820,28 @@ const UpdateProfile = async (req, res) => {
         }
 
         // Update profile image
+        const previousProfileImage = user.profileImage;
+        let newProfileImage = null;
         if (req.file) {
 
-            const uploadedImage = await new Promise(
-                (resolve, reject) => {
+            // Upload to ImageKit; the record is only changed once this succeeds.
+            newProfileImage = await uploadImage(req.file, FOLDERS.users);
 
-                    const stream =
-                        cloudinary.uploader.upload_stream(
-                            {
-                                folder: "ostik/profile",
-                                resource_type: "image"
-                            },
-
-                            (error, result) => {
-
-                                if (error) {
-                                    reject(error);
-                                } else {
-                                    resolve(result);
-                                }
-
-                            }
-                        );
-
-                    stream.end(req.file.buffer);
-                }
-            );
-
-            // Save Cloudinary URL
             user.profileImage =
-                uploadedImage.secure_url;
+                    newProfileImage;
         }
 
-        await user.save();
+        try {
+            await user.save();
+        } catch (saveError) {
+            if (newProfileImage) await deleteFileByUrl(newProfileImage);
+            throw saveError;
+        }
+
+        // Remove the replaced profile image only after the save succeeded.
+        if (newProfileImage && previousProfileImage && previousProfileImage !== newProfileImage) {
+            await deleteFileByUrl(previousProfileImage);
+        }
 
         res.status(200).json({
 
@@ -1197,40 +1186,26 @@ const CreateCustomer = async (req, res) => {
         };
 
         // Upload profile image
+        let newProfileImage = null;
         if (req.file) {
 
-            const uploadedImage =
-                await new Promise((resolve, reject) => {
-
-                    const stream =
-                        cloudinary.uploader.upload_stream(
-                            {
-                                folder: "ostik/profile",
-                                resource_type: "image"
-                            },
-
-                            (error, result) => {
-
-                                if (error) {
-                                    reject(error);
-                                } else {
-                                    resolve(result);
-                                }
-
-                            }
-                        );
-
-                    stream.end(req.file.buffer);
-                });
+            // Upload to ImageKit; the record is only changed once this succeeds.
+            newProfileImage = await uploadImage(req.file, FOLDERS.users);
 
             customerData.profileImage =
-                uploadedImage.secure_url;
+                    newProfileImage;
         }
 
-        const customer =
-            await UserSchema.create(
-                customerData
-            );
+        let customer;
+        try {
+            customer =
+                await UserSchema.create(
+                    customerData
+                );
+        } catch (createError) {
+            if (newProfileImage) await deleteFileByUrl(newProfileImage);
+            throw createError;
+        }
 
         const safeCustomer =
             customer.toObject();
@@ -1375,46 +1350,28 @@ const UpdateCustomer = async (req, res) => {
         // UPDATE PROFILE IMAGE
         // ---------------------------------------------
 
+        const previousProfileImage = customer.profileImage;
+        let newProfileImage = null;
+
         if (req.file) {
 
-            const uploadedImage =
-                await new Promise(
-                    (resolve, reject) => {
-
-                        const stream =
-                            cloudinary.uploader.upload_stream(
-                                {
-                                    folder:
-                                        "ostik/profile",
-                                    resource_type:
-                                        "image"
-                                },
-
-                                (
-                                    error,
-                                    result
-                                ) => {
-
-                                    if (error) {
-                                        reject(error);
-                                    } else {
-                                        resolve(result);
-                                    }
-
-                                }
-                            );
-
-                        stream.end(
-                            req.file.buffer
-                        );
-                    }
-                );
+            // Upload to ImageKit; the record is only changed once this succeeds.
+            newProfileImage = await uploadImage(req.file, FOLDERS.users);
 
             customer.profileImage =
-                uploadedImage.secure_url;
+                    newProfileImage;
         }
 
-        await customer.save();
+        try {
+            await customer.save();
+        } catch (saveError) {
+            if (newProfileImage) await deleteFileByUrl(newProfileImage);
+            throw saveError;
+        }
+
+        if (newProfileImage && previousProfileImage && previousProfileImage !== newProfileImage) {
+            await deleteFileByUrl(previousProfileImage);
+        }
 
         const safeCustomer =
             customer.toObject();
