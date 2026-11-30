@@ -16,15 +16,18 @@ const AddToCart = async (req, res) => {
       });
     }
 
-    const product = await ProductSchema.findById(productId);
+    // Independent lookups -> run in parallel
+    const [product, variant, existingCart] = await Promise.all([
+      ProductSchema.findById(productId),
+      VariantSchema.findById(variantId),
+      CartSchema.findOne({ user: userId }),
+    ]);
 
     if (!product) {
       return res.status(404).json({
         message: "Product not found"
       });
     }
-
-    const variant = await VariantSchema.findById(variantId);
 
     if (!variant) {
       return res.status(404).json({
@@ -50,9 +53,7 @@ const AddToCart = async (req, res) => {
       });
     }
 
-    let cart = await CartSchema.findOne({
-      user: userId
-    });
+    let cart = existingCart;
 
     if (!cart) {
 

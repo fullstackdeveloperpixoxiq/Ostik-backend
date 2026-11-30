@@ -1,6 +1,7 @@
-const nodemailer = require("nodemailer");
+// Created on first use: keeps nodemailer out of server startup.
+let transporter = null;
 
-const transporter = nodemailer.createTransport({
+const createTransporter = () => require("nodemailer").createTransport({
   service: "gmail",
   auth: {
     user: process.env.Email_User,
@@ -8,4 +9,9 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-module.exports = transporter;
+module.exports = {
+  sendMail: (...args) => {
+    transporter = transporter || createTransporter();
+    return transporter.sendMail(...args);
+  },
+};

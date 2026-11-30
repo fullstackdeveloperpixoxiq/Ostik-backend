@@ -1,3 +1,4 @@
+const edgeCache = require("../Utils/edgeCache");
 const Banner = require("../models/BannerSchema");
 const {
   FOLDERS,
@@ -147,6 +148,7 @@ const GetActiveBanners = async (req, res) => {
       .populate("category", "name")
       .sort({ displayOrder: 1 });
 
+    edgeCache(res);
     return res.status(200).json({
       message: "Active banners fetched successfully",
       banners,

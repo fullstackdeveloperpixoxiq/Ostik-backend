@@ -2,7 +2,6 @@ const ReviewSchema = require("../models/ReviewSchema");
 const OrderSchema = require("../models/OrderSchema");
 const ProductSchema = require("../models/ProductSchema");
 const { FOLDERS, uploadImages, deleteFilesByUrl } = require("../Utils/imageStorage");
-const { promises } = require("nodemailer/lib/xoauth2");
 
 
 // ======================================================

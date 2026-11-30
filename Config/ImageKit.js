@@ -1,4 +1,3 @@
-const ImageKit = require("@imagekit/nodejs");
 require("dotenv").config();
 
 // ImageKit client (server side only). The private key never leaves the
@@ -32,6 +31,8 @@ const getImageKit = () => {
     );
   }
 
+  // Loaded on first use: keeps the SDK out of server startup.
+  const ImageKit = require("@imagekit/nodejs");
   client = new ImageKit({ privateKey });
   return client;
 };

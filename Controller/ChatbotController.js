@@ -1,3 +1,4 @@
+const edgeCache = require("../Utils/edgeCache");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 
@@ -350,6 +351,7 @@ const GetPublicConfig = async (req, res) => {
   try {
     const settings = await ChatbotSettings.getSettings();
     res.set("Cache-Control", "no-store");
+    edgeCache(res);
     return res.status(200).json({ success: true, config: ChatbotSettings.toPublicConfig(settings) });
   } catch (err) {
     console.error("Chatbot GetPublicConfig error:", err.message);

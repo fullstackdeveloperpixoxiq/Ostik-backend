@@ -8,7 +8,13 @@ const optionalAuthMiddleware = require("../Middleware/OptionalAuthMiddleware");
 const router = express.Router();
 
 // Discover the available Gemini models and rank them by health in the background.
-startModelHealthChecks();
+// Delayed so the SDK load and probes don't compete for CPU with the first page
+// requests after a (cold) start; an earlier chat message starts them right away.
+setTimeout(startModelHealthChecks, 15000).unref();
+const ensureHealthChecks = (req, res, next) => {
+  startModelHealthChecks(); // no-op once started
+  next();
+};
 
 // Rate limit per customer (when logged in) or per IP (guests).
 // Behind a proxy (Render, Railway, Nginx...) set TRUST_PROXY so req.ip is the real client IP.
@@ -49,7 +55,7 @@ const readLimiter = rateLimit({
 });
 
 // Optional auth runs first so the limiter can key by customer.
-router.post("/message", optionalAuthMiddleware, messageLimiter, dailyLimiter, SendMessage);
+router.post("/message", ensureHealthChecks, optionalAuthMiddleware, messageLimiter, dailyLimiter, SendMessage);
 router.get("/conversations/:id", optionalAuthMiddleware, readLimiter, GetConversation);
 router.get("/usage", optionalAuthMiddleware, readLimiter, GetUsage); // 401 for guests
 router.get("/config", readLimiter, GetPublicConfig);

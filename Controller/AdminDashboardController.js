@@ -11,11 +11,13 @@ const AdminNotificationRead= require("../models/AdminNotificationSchema")
 
 const GetDashboardStates= async(req,res)=>{
     try{
+        // Independent queries -> run in parallel
+        const [TotalOrders, salesResult, totalCustomers, totalProducts, PendingOrders, LowstockProducts]= await Promise.all([
         //orders
-        const TotalOrders= await OrderSchema.countDocuments();
+        OrderSchema.countDocuments(),
 
         //sales
-        const salesResult= await OrderSchema.aggregate([
+        OrderSchema.aggregate([
             {
                 $match: {
                     paymentStatus:"Paid",
@@ -28,27 +30,28 @@ const GetDashboardStates= async(req,res)=>{
                     totalSales: { $sum: "$total" }
                 }
             }
-        ]);
-        const totalSales= salesResult[0]?.totalSales || 0;
+        ]),
 
         //Customer
-        const totalCustomers= await UserSchema.countDocuments({
+        UserSchema.countDocuments({
             role:"user"
-        })
+        }),
 
         //products
-        const totalProducts= await ProductSchema.countDocuments()
+        ProductSchema.countDocuments(),
 
         //pending orders
-        const PendingOrders= await OrderSchema.countDocuments({
+        OrderSchema.countDocuments({
             orderStatus:"Pending"
-        })
+        }),
 
         //Low stock
-        const LowstockProducts= await VariantSchema.countDocuments({
+        VariantSchema.countDocuments({
             stock: {$lte:15},
             isActive: true
         })
+        ])
+        const totalSales= salesResult[0]?.totalSales || 0;
 
         //response
         res.status(200).json({
@@ -317,8 +320,9 @@ const GetYearlyBreakup = async (req, res) => {
     // 1. YEARLY REVENUE
     // =====================================================
 
-    const revenueData =
-      await OrderSchema.aggregate([
+    // Independent queries -> run in parallel
+    const [revenueData, comparisonData] = await Promise.all([
+      OrderSchema.aggregate([
         {
           $match: {
             paymentStatus: "Paid",
@@ -350,7 +354,31 @@ const GetYearlyBreakup = async (req, res) => {
             "_id.year": 1,
           },
         },
-      ]);
+      ]),
+
+      OrderSchema.aggregate([
+        {
+          $match: {
+            paymentStatus: "Paid",
+
+            createdAt: {
+              $gte: previousYearStart,
+              $lte: previousYearSameDate,
+            },
+          },
+        },
+
+        {
+          $group: {
+            _id: null,
+
+            totalRevenue: {
+              $sum: "$total",
+            },
+          },
+        },
+      ]),
+    ]);
 
 
     // =====================================================
@@ -390,29 +418,6 @@ const GetYearlyBreakup = async (req, res) => {
     // 2. PREVIOUS YEAR SAME-PERIOD REVENUE
     // =====================================================
 
-    const comparisonData =
-      await OrderSchema.aggregate([
-        {
-          $match: {
-            paymentStatus: "Paid",
-
-            createdAt: {
-              $gte: previousYearStart,
-              $lte: previousYearSameDate,
-            },
-          },
-        },
-
-        {
-          $group: {
-            _id: null,
-
-            totalRevenue: {
-              $sum: "$total",
-            },
-          },
-        },
-      ]);
 
 
     const previousYearRevenue =
@@ -584,44 +589,8 @@ const GetMonthlyEarning = async (req, res) => {
 
 
     // =====================================================
-    // CURRENT MONTH TOTAL REVENUE
+    // CURRENT MONTH TOTAL + LAST 7 DAYS REVENUE
     // =====================================================
-
-    const monthlyTotal =
-      await OrderSchema.aggregate([
-        {
-          $match: {
-            paymentStatus: "Paid",
-
-            createdAt: {
-              $gte: monthStart,
-              $lt: nextMonthStart,
-            },
-          },
-        },
-
-        {
-          $group: {
-            _id: null,
-
-            totalRevenue: {
-              $sum: "$total",
-            },
-          },
-        },
-      ]);
-
-
-    const totalRevenue = Math.round(
-      Number(
-        monthlyTotal[0]?.totalRevenue || 0
-      )
-    );
-
-
-    // =====================================================
-    // LAST 7 DAYS RANGE
-    // ====================================================
 
     // For current month, use actual last 7 calendar days.
     const last7DaysStart = istToUTC(
@@ -643,13 +612,32 @@ const GetMonthlyEarning = async (req, res) => {
         59
       );
 
+    // Independent queries -> run in parallel
+    const [monthlyTotal, dailyRevenue] = await Promise.all([
+      OrderSchema.aggregate([
+        {
+          $match: {
+            paymentStatus: "Paid",
 
-    // =====================================================
-    // LAST 7 DAYS REVENUE
-    // =====================================================
+            createdAt: {
+              $gte: monthStart,
+              $lt: nextMonthStart,
+            },
+          },
+        },
 
-    const dailyRevenue =
-      await OrderSchema.aggregate([
+        {
+          $group: {
+            _id: null,
+
+            totalRevenue: {
+              $sum: "$total",
+            },
+          },
+        },
+      ]),
+
+      OrderSchema.aggregate([
         {
           $match: {
             paymentStatus: "Paid",
@@ -699,7 +687,18 @@ const GetMonthlyEarning = async (req, res) => {
             "_id.day": 1,
           },
         },
-      ]);
+      ]),
+    ]);
+
+
+    const totalRevenue = Math.round(
+      Number(
+        monthlyTotal[0]?.totalRevenue || 0
+      )
+    );
+
+
+
 
 
     // =====================================================
@@ -972,26 +971,20 @@ const GetProductPerformance = async (req, res) => {
 
 
     // =====================================================
-    // 3. GET PRODUCT DETAILS
+    // 3-4. GET PRODUCT DETAILS + CURRENT STOCK (ACTIVE variants)
     // =====================================================
 
-    const products =
-      await ProductSchema.find({
+    // Independent queries -> run in parallel
+    const [products, stockData] = await Promise.all([
+      ProductSchema.find({
         _id: {
           $in: productIds,
         },
       }).select(
         "name slug images status"
-      );
+      ),
 
-
-    // =====================================================
-    // 4. GET CURRENT STOCK
-    //    Sum stock of ACTIVE variants
-    // =====================================================
-
-    const stockData =
-      await VariantSchema.aggregate([
+      VariantSchema.aggregate([
         {
           $match: {
             product: {
@@ -1011,7 +1004,8 @@ const GetProductPerformance = async (req, res) => {
             },
           },
         },
-      ]);
+      ]),
+    ]);
 
 
     // =====================================================

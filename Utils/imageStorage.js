@@ -1,5 +1,4 @@
 const path = require("path");
-const { toFile } = require("@imagekit/nodejs");
 const { getImageKit } = require("../Config/ImageKit");
 const ImageAsset = require("../models/ImageAssetSchema");
 
@@ -62,7 +61,8 @@ const uploadFile = async (file, folder) => {
 
   const fileName = safeFileName(file);
   const result = await getImageKit().files.upload({
-    file: await toFile(file.buffer, fileName, { type: file.mimetype }),
+    // Loaded on first upload: keeps the SDK out of server startup.
+    file: await require("@imagekit/nodejs").toFile(file.buffer, fileName, { type: file.mimetype }),
     fileName,
     folder,
     useUniqueFileName: true,

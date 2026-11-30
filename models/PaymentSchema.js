@@ -71,4 +71,8 @@ const paymentSchema = new mongoose.Schema(
   }
 );
 
+// Admin payment list / recent transactions, and payment verification
+paymentSchema.index({ createdAt: -1 });
+paymentSchema.index({ razorpayOrderId: 1 });
+
 module.exports = mongoose.model("Payment", paymentSchema);

@@ -1,3 +1,4 @@
+const edgeCache = require("../Utils/edgeCache");
 const CategorySchema = require("../models/CategorySchema");
 const { FOLDERS, uploadImage, deleteFileByUrl } = require("../Utils/imageStorage")
 const memoryCache = require("../Utils/memoryCache")
@@ -98,6 +99,7 @@ const GetCategories = async (req, res) => {
                 .lean()
         );
 
+        edgeCache(res);
         res.status(200).json({
             message: "Categories fetched successfully",
             categories

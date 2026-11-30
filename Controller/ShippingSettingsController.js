@@ -1,3 +1,4 @@
+const edgeCache = require("../Utils/edgeCache");
 
 const ShippingSettings = require("../models/ShippingSettingSchema");
 const PromoCarousel = require("../models/CarouselSchema");
@@ -81,6 +82,7 @@ const getPromoCarousel = async (req, res) => {
       carousel = await PromoCarousel.create({});
     }
 
+    edgeCache(res);
     return res.status(200).json({
       success: true,
       carousel,

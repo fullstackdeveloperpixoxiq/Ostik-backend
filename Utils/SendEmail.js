@@ -1,7 +1,9 @@
-const Brevo= require("@getbrevo/brevo");
+// Loaded on first use: keeps it out of server startup.
+let Brevo;
 
 const sendEmail= async({ to, subject, text}) => {
     try{
+        Brevo= Brevo || require("@getbrevo/brevo");
         const brevo= new Brevo.BrevoClient({
             apiKey:process.env.BREVO_API_KEY,
         })

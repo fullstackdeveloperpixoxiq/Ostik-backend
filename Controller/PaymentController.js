@@ -1,4 +1,3 @@
-const Razorpay = require("razorpay");
 const crypto = require("crypto");
 
 const PaymentSchema = require("../models/PaymentSchema");
@@ -6,10 +5,18 @@ const OrderSchema = require("../models/OrderSchema");
 const CartSchema = require("../models/CartSchema");
 const VariantSchema = require("../models/VariantSchema");
 
-const razorpay = new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID,
-    key_secret: process.env.RAZORPAY_KEY_SECRET
-});
+// Created on first use: keeps the SDK out of server startup.
+let razorpay = null;
+const getRazorpay = () => {
+    if (!razorpay) {
+        const Razorpay = require("razorpay");
+        razorpay = new Razorpay({
+            key_id: process.env.RAZORPAY_KEY_ID,
+            key_secret: process.env.RAZORPAY_KEY_SECRET
+        });
+    }
+    return razorpay;
+};
 
 
 // CREATE RAZORPAY ORDER
@@ -50,7 +57,7 @@ const CreatePayment = async (req, res) => {
         const amount = Math.round(order.total * 100);
 
         // Create Razorpay order
-        const razorpayOrder = await razorpay.orders.create({
+        const razorpayOrder = await getRazorpay().orders.create({
             amount: amount,
             currency: order.currency,
             receipt: order._id.toString()

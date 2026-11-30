@@ -212,5 +212,7 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ user: 1, createdAt: -1 });
 // hot-selling aggregation $match
 orderSchema.index({ orderStatus: 1 });
+// Admin order list, notifications and revenue date ranges
+orderSchema.index({ createdAt: -1 });
 
 module.exports = mongoose.model("Order", orderSchema);

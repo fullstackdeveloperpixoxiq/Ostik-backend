@@ -1,3 +1,5 @@
+// Reuse compiled bytecode between restarts (Node 22.8+): shorter cold starts.
+require("node:module").enableCompileCache?.()
 const express= require("express");
 const ConnectDB = require("./Config/Database");
 const app= express()
@@ -23,6 +25,8 @@ const ChatbotRouter= require("./Routes/ChatbotRoutes")
 
 const cors= require("cors")
 const compression= require("compression")
+const requestTiming= require("./Middleware/RequestTiming")
+const { healthHandler }= require("./Utils/health")
 require("dotenv").config()
 
 
@@ -34,6 +38,7 @@ if (process.env.TRUST_PROXY) {
 }
 
 //middleware
+app.use(requestTiming)
 // gzip/brotli-negotiated compression for JSON responses (product lists are
 // highly repetitive and shrink ~80%). Tiny responses are left as-is.
 app.use(compression({ threshold: 1024 }))
@@ -60,13 +65,19 @@ if (process.env.ALLOW_LAN_ORIGINS === "true") {
 app.use(
     cors({
         origin: allowedOrigins,
-        credentials: true
+        credentials: true,
+        // Let browsers remember preflights (2h, the Chrome maximum). Without this
+        // every authenticated request costs an extra OPTIONS round trip.
+        maxAge: 7200,
+        exposedHeaders: ["X-Request-Id", "Server-Timing"]
     })
 )
 
 app.get("/",(req,res)=>{
     res.send("Running")
 })
+
+app.get("/health", healthHandler)
 
 //routes
 app.use("/api/user", userRouter)

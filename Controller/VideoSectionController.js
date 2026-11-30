@@ -1,3 +1,4 @@
+const edgeCache = require("../Utils/edgeCache");
 const VideoSection = require("../models/VideoSectionSchema");
 const { FOLDERS, uploadFile, deleteFileByUrl } = require("../Utils/imageStorage");
 
@@ -94,6 +95,7 @@ const getVideoSection = async (req, res) => {
       });
     }
 
+    edgeCache(res);
     return res.status(200).json({
       success: true,
       data: videoSection,

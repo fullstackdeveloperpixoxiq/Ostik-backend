@@ -1,4 +1,7 @@
-const { GoogleGenAI, Type, FunctionCallingConfigMode } = require("@google/genai");
+// The SDK is large, so it is loaded on first use (see getClient) instead of at
+// startup. These mirror its plain string enums of the same names.
+const Type = { OBJECT: "OBJECT", STRING: "STRING", NUMBER: "NUMBER", BOOLEAN: "BOOLEAN", INTEGER: "INTEGER" };
+const FunctionCallingConfigMode = { NONE: "NONE" };
 const DataService = require("./ChatbotDataService");
 const ModelPool = require("./GeminiModelPool");
 
@@ -37,6 +40,7 @@ const getClient = () => {
   }
 
   if (!client) {
+    const { GoogleGenAI } = require("@google/genai");
     client = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
       // No hidden SDK retries (they can take close to a minute on 503s).

@@ -6,7 +6,13 @@ const ConnectDB= async ()=>{
     try{
         const URI= process.env.MONGO_URL
 
-        await mongoose.connect(URI);
+        // One shared pool for the whole process. The default (100 connections)
+        // is far more than a small instance needs; minPoolSize keeps
+        // connections warm so requests don't pay for a TLS handshake.
+        await mongoose.connect(URI, {
+            maxPoolSize: Number(process.env.MONGO_MAX_POOL_SIZE) || 10,
+            minPoolSize: 2,
+        });
             console.log("Mongodb connected");
             
     }

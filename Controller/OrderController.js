@@ -58,23 +58,28 @@ const CreateOrder = async (req, res) => {
     let subtotal = 0;
     let totalDiscount = 0;
 
-    for (const cartItem of cart.items) {
+    // Load every product and variant (plus settings) in parallel; the checks
+    // below still run in cart order.
+    const [loadedItems, existingSettings] = await Promise.all([
+      Promise.all(
+        cart.items.map(async (cartItem) => {
+          const [product, variant] = await Promise.all([
+            ProductSchema.findById(cartItem.product),
+            VariantSchema.findById(cartItem.variant),
+          ]);
+          return { cartItem, product, variant };
+        })
+      ),
+      ShippingSettings.findOne(),
+    ]);
 
-      // Find product
-      const product = await ProductSchema.findById(
-        cartItem.product
-      );
+    for (const { cartItem, product, variant } of loadedItems) {
 
       if (!product) {
         return res.status(404).json({
           message: "Product not found"
         });
       }
-
-      // Find variant
-      const variant = await VariantSchema.findById(
-        cartItem.variant
-      );
 
       if (!variant) {
         return res.status(404).json({
@@ -173,7 +178,7 @@ const CreateOrder = async (req, res) => {
     // SHIPPING settings
     // -------------------------
 
-    let shippingSettings = await ShippingSettings.findOne();
+    let shippingSettings = existingSettings;
 
     // Create default settings if none exist
     if (!shippingSettings) {
