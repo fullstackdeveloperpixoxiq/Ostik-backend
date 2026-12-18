@@ -5,7 +5,6 @@ const AdminMiddleware= require("../Middleware/AdminMiddleware")
 const authMiddleware = require("../Middleware/AuthMiddleware");
 const { GetChatbotSettings, UpdateChatbotSettings, GetChatbotStats, GetCustomerUsageList, TestChatbot } = require("../Controller/ChatbotAdminController");
 const { GetDashboardStates, GetRevenueUpdates, GetYearlyBreakup, GetMonthlyEarning, GetRecentTransactions, GetProductPerformance, GetAdminNotifications, MarkAdminNotificationAsRead } = require("../Controller/AdminDashboardController");
-const { GetWarrantyList } = require("../Controller/WarrantyController");
 
 
 router.post("/login", adminLogin);
@@ -24,8 +23,5 @@ router.put("/chatbot/settings", authMiddleware, AdminMiddleware, UpdateChatbotSe
 router.get("/chatbot/stats", authMiddleware, AdminMiddleware, GetChatbotStats);
 router.get("/chatbot/usage", authMiddleware, AdminMiddleware, GetCustomerUsageList);
 router.post("/chatbot/test", authMiddleware, AdminMiddleware, TestChatbot);
-
-// Warranty tracking: serial numbers delivered in Odoo (read-only, admin only)
-router.get("/warranty", authMiddleware, AdminMiddleware, GetWarrantyList);
 
 module.exports = router;
